@@ -10,6 +10,7 @@ anywhere in your terminal as the `ytdl` command.
 git clone https://github.com/Maimouniyouness/ytdl-terminal.git
 cd ytdl-terminal
 pip install .
+ytdl
 ```
 
 That's it — `ytdl` is now available as a command from any directory.
