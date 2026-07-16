@@ -7,7 +7,7 @@ anywhere in your terminal as the `ytdl` command.
 ## Installation
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/ytdl-terminal.git
+git clone https://github.com/Maimouniyouness/ytdl-terminal.git
 cd ytdl-terminal
 pip install .
 ```
