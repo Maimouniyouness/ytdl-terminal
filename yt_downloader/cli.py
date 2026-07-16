@@ -1,12 +1,8 @@
-"""
-Interactive YouTube Downloader
---------------------------------
-Paste a YouTube link, pick a quality, and it downloads the video.
-"""
 
 import os
 import sys
 import shutil
+import subprocess
 
 try:
     import yt_dlp
@@ -17,8 +13,89 @@ except ImportError:
 
 
 def find_ffmpeg():
-    """Return path to ffmpeg if found on PATH, else None."""
-    return shutil.which("ffmpeg")
+    """
+    Return the directory containing ffmpeg if it can be found, else None.
+    Checks PATH first, then falls back to common install locations
+    (e.g. winget on Windows tucks it away in a versioned folder that
+    doesn't always make it onto PATH).
+    """
+    on_path = shutil.which("ffmpeg")
+    if on_path:
+        return os.path.dirname(on_path)
+
+    candidates = []
+
+    if sys.platform == "win32":
+        localappdata = os.environ.get("LOCALAPPDATA", "")
+        winget_root = os.path.join(localappdata, "Microsoft", "WinGet", "Packages")
+        if os.path.isdir(winget_root):
+            for entry in os.listdir(winget_root):
+                if "ffmpeg" in entry.lower():
+                    pkg_dir = os.path.join(winget_root, entry)
+                    for root, _dirs, files in os.walk(pkg_dir):
+                        if "ffmpeg.exe" in files:
+                            candidates.append(root)
+        candidates.append(r"C:\ffmpeg\bin")
+    else:
+        candidates.extend(["/usr/local/bin", "/opt/homebrew/bin", "/usr/bin"])
+
+    for path in candidates:
+        exe = "ffmpeg.exe" if sys.platform == "win32" else "ffmpeg"
+        if os.path.isfile(os.path.join(path, exe)):
+            return path
+
+    return None
+
+
+def offer_ffmpeg_install():
+    """
+    ffmpeg wasn't found. Offer to install it automatically using the
+    system's package manager. Returns the ffmpeg directory if the
+    install succeeded and it can now be found, else None.
+    """
+    print("\nffmpeg was not found on your system.")
+    print("It's needed for higher-quality downloads and MP3 audio extraction.")
+    choice = input("Install it automatically now? (y/n): ").strip().lower()
+    if choice != "y":
+        return None
+
+    try:
+        if sys.platform == "win32":
+            print("\nRunning: winget install ffmpeg")
+            print("(This may take a minute — a UAC prompt may appear, accept it.)\n")
+            subprocess.run(
+                ["winget", "install", "-e", "--id", "Gyan.FFmpeg",
+                 "--accept-package-agreements", "--accept-source-agreements"],
+                check=True,
+            )
+        elif sys.platform == "darwin":
+            if shutil.which("brew") is None:
+                print("\nHomebrew isn't installed, so automatic install isn't possible.")
+                print("Install Homebrew first: https://brew.sh")
+                return None
+            print("\nRunning: brew install ffmpeg\n")
+            subprocess.run(["brew", "install", "ffmpeg"], check=True)
+        elif sys.platform.startswith("linux"):
+            print("\nRunning: sudo apt install -y ffmpeg")
+            print("(You may be asked for your password.)\n")
+            subprocess.run(["sudo", "apt", "install", "-y", "ffmpeg"], check=True)
+        else:
+            print(f"\nAutomatic install isn't supported on '{sys.platform}'.")
+            print("Please install ffmpeg manually.")
+            return None
+    except FileNotFoundError:
+        print("\nCouldn't find the package manager needed for this install.")
+        return None
+    except subprocess.CalledProcessError as e:
+        print(f"\nInstall command failed: {e}")
+        return None
+
+    print("\nInstall command finished. Checking for ffmpeg...")
+    found = find_ffmpeg()
+    if not found and sys.platform == "win32":
+        print("ffmpeg was installed but isn't detected in this session yet.")
+        print("Close this terminal, open a new one, and run 'ytdl' again.")
+    return found
 
 
 def get_download_folder():
@@ -102,6 +179,9 @@ def download(url, format_spec, output_dir, ffmpeg_path):
             "outtmpl": os.path.join(output_dir, "%(title)s.%(ext)s"),
         }
 
+    
+    ydl_opts["concurrent_fragment_downloads"] = 8
+
     if ffmpeg_path:
         ydl_opts["ffmpeg_location"] = ffmpeg_path
 
@@ -114,12 +194,15 @@ def main():
     print("  YouTube Downloader")
     print("=" * 50)
 
-    ffmpeg_path = find_ffmpeg()
-    if not ffmpeg_path:
-        print("\nNote: ffmpeg was not found on your system.")
-        print("Downloads will be limited to lower-resolution formats that")
-        print("don't require merging separate video/audio streams.")
-        print("Install ffmpeg for full quality options (see README).\n")
+    ffmpeg_dir = find_ffmpeg()
+    if not ffmpeg_dir:
+        ffmpeg_dir = offer_ffmpeg_install()
+
+    if not ffmpeg_dir:
+        print("\nContinuing without ffmpeg — downloads will be limited to")
+        print("lower-resolution formats that don't require merging.\n")
+    else:
+        print(f"\nUsing ffmpeg from: {ffmpeg_dir}\n")
 
     while True:
         url = input("\nPaste a YouTube link (or 'q' to quit): ").strip()
@@ -143,7 +226,7 @@ def main():
             mins, secs = divmod(duration, 60)
             print(f"Duration: {mins}m {secs}s")
 
-        choices = build_quality_choices(info, ffmpeg_path is not None)
+        choices = build_quality_choices(info, ffmpeg_dir is not None)
         if not choices:
             print("No downloadable formats found for this video.")
             continue
@@ -154,7 +237,7 @@ def main():
         output_dir = get_download_folder()
         print(f"\nDownloading to: {output_dir}")
         try:
-            download(url, chosen["format"], output_dir, ffmpeg_path)
+            download(url, chosen["format"], output_dir, ffmpeg_dir)
             print("Done! ✅")
         except Exception as e:
             print(f"Download failed: {e}")
